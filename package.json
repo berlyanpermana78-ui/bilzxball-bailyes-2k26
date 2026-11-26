@@ -17,7 +17,7 @@
     "access": "public"
   },
   "license": "MIT",
-  "author": "Rajeh Taher",
+  "author": "@bilzxdev2k26",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
   "files": [
