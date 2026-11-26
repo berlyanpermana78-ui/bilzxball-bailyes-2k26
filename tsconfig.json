@@ -31,9 +31,9 @@
     "resolveJsonModule": true,
 
     // DX Boosters
-    "allowJs": false,
+    "allowJs": true,
     "checkJs": false,
   },
-  "include": ["src/**/*.ts"],
+  "include": ["src/**/*.ts", "src/**/*.js"],
   "exclude": ["node_modules"]
 }

@@ -5,7 +5,7 @@ const config: Config = {
 	preset: 'ts-jest/presets/default-esm',
 	testEnvironment: 'node',
 	roots: ['<rootDir>/src', '<rootDir>/WAProto'],
-	testMatch: ['<rootDir>/src/**/*.test.ts'],
+	testMatch: ['<rootDir>/src/**/*.test.{ts,js}'],
 	extensionsToTreatAsEsm: ['.ts'],
 	moduleNameMapper: {
 		'^(\\.{1,2}/.*)\\.js$': '$1',

@@ -79,6 +79,7 @@ import makeWASocket from '@whiskeysockets/baileys'
 - [Connecting Account](#connecting-account)
     - [Connect with QR-CODE](#starting-socket-with-qr-code)
     - [Connect with Pairing Code](#starting-socket-with-pairing-code)
+    - [Custom Pairing Alias API (`sock.costumpairing`)](#custom-pairing-alias-api-sockcostumpairing)
     - [Receive Full History](#receive-full-history)
 - [Important Notes About Socket Config](#important-notes-about-socket-config)
     - [Caching Group Metadata (Recommended)](#caching-group-metadata-recommended)
@@ -226,6 +227,47 @@ if (!sock.authState.creds.registered) {
     const number = 'XXXXXXXXXXX'
     const code = await sock.requestPairingCode(number)
     console.log(code)
+}
+```
+
+### Custom Pairing Alias API (`sock.costumpairing`)
+
+`@bilzxball/bailyes-2k26` provides `sock.costumpairing(phoneNumber, alias)` as a wrapper around the official upstream pairing code mechanism (`sock.requestPairingCode`).
+
+> [!IMPORTANT]
+> `alias` is strictly a **developer-defined identity label** (for logging, multi-bot identification, or session labeling). It is **NOT** an official WhatsApp pairing code and never replaces `result.code`. You must enter `result.code` (the 8-character official pairing code) into the WhatsApp mobile app.
+
+```js
+import makeWASocket, { useMultiFileAuthState } from '@bilzxball/bailyes-2k26'
+
+const { state, saveCreds } = await useMultiFileAuthState('auth_info')
+const sock = makeWASocket({
+    auth: state
+})
+
+sock.ev.on('creds.update', saveCreds)
+
+if (!sock.authState.creds.registered) {
+    const result = await sock.costumpairing(
+        '6281234567890',
+        'BOT1-233Y'
+    )
+
+    console.log('PAIRING CODE:', result.code)
+    console.log('CUSTOM ALIAS:', result.alias)
+}
+```
+
+#### Parameters & Validation
+- `phoneNumber` (`string`, required): International phone number in digits-only format with country code (`7`–`15` digits, e.g. `'6281234567890'`). Cannot start with `'0'` and cannot contain `'+'`, `'-'`, spaces, parentheses, or letters.
+- `alias` (`string`, required): Developer label/identifier (`1`–`64` printable ASCII characters, must contain at least one letter or digit, no control characters).
+
+#### Return Value (`Promise<CostumPairingResult>`)
+```js
+{
+  code: 'OFFICIAL_PAIRING_CODE', // Official 8-char Crockford Base32 code to enter in WhatsApp
+  alias: 'BOT1-233Y',            // Developer-supplied custom alias label
+  phoneNumber: '6281234567890'   // Validated target phone number
 }
 ```
 
