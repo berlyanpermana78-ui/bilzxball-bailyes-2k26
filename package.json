@@ -1,15 +1,20 @@
 {
-  "name": "baileys",
+  "name": "@bilzxball/bailyes-2k26",
   "type": "module",
   "version": "7.0.0-rc14",
-  "description": "A WebSockets library for interacting with WhatsApp Web",
+  "description": "Bailyes 2K26 — A WebSockets library for interacting with WhatsApp Web (based on WhiskeySockets/Baileys)",
   "keywords": [
     "whatsapp",
-    "automation"
+    "automation",
+    "baileys",
+    "bailyes-2k26"
   ],
   "homepage": "https://github.com/WhiskeySockets/Baileys/",
   "repository": {
     "url": "git@github.com:WhiskeySockets/Baileys.git"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "license": "MIT",
   "author": "Rajeh Taher",
