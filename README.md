@@ -81,6 +81,7 @@ import makeWASocket from '@whiskeysockets/baileys'
     - [Connect with Pairing Code](#starting-socket-with-pairing-code)
     - [Custom Pairing Alias API (`sock.costumpairing`)](#custom-pairing-alias-api-sockcostumpairing)
     - [Audio Sticker Maker API (`sock.sticker.audio`)](#audio-sticker-maker-api-sockstickeraudio)
+    - [Sticker System (`sock.sticker.image` / `.video` / `.pack` / `.metadata` / `.audio`)](#sticker-system-sockstickerimage--video--pack--metadata--audio)
     - [Receive Full History](#receive-full-history)
 - [Important Notes About Socket Config](#important-notes-about-socket-config)
     - [Caching Group Metadata (Recommended)](#caching-group-metadata-recommended)
@@ -309,6 +310,211 @@ sock.ev.on('messages.upsert', async ({ messages }) => {
     }
 })
 ```
+
+### Sticker System (`sock.sticker.image` / `.video` / `.pack` / `.metadata` / `.audio`)
+
+`@bilzxball/bailyes-2k26` ships a complete Sticker System that is wired into every socket created with `makeWASocket()` — no extra setup code, no monkeypatching, no duplicate APIs.
+
+| Capability | Socket API | Standalone helper (package root) |
+| --- | --- | --- |
+| Photo → WebP sticker | `sock.sticker.image(...)`, `sock.sendImageAsSticker(jid, image, opts)` | `createImageSticker`, `prepareImageSticker`, `sendImageAsSticker` |
+| Silent video → animated WebP sticker | `sock.sticker.video(...)`, `sock.sendVideoAsSticker(jid, video, opts)` | `createVideoSticker`, `prepareVideoSticker`, `sendVideoAsSticker` |
+| Sticker pack (photo + silent video) | `sock.createStickerPack(opts)`, `sock.sticker.pack.create/import` | `createStickerPack`, `importStickerPack`, `StickerPack` |
+| Metadata / EXIF | `sock.sticker.metadata.*` | `createStickerMetadata`, `buildStickerExif`, `readStickerMetadata`, `applyStickerMetadata` |
+| Audio sticker (unchanged) | `sock.sticker.audio(...)` | `withAudioSticker`, `prepareAudioSticker` |
+| Smart `{ sticker }` sending | `sock.sendMessage(jid, { sticker: anyImageOrVideo })` | — |
+
+> [!IMPORTANT]
+> **Dependencies.** Everything is already provided by this package: `sharp` (image encode/decode), `node-webpmux` (WebP EXIF muxing, a hard dependency), `@hapi/boom` (errors). `jimp` remains optional and is **not** used for FFmpeg work. No new npm dependency was added for this feature set.
+>
+> **External binary.** Video stickers (and the `ffmpeg` fallback when `sharp` is unavailable) require `ffmpeg` and `ffprobe` in `PATH`:
+>
+> ```bash
+> # Debian / Ubuntu
+> sudo apt install ffmpeg
+> # macOS
+> brew install ffmpeg
+> # Windows (PowerShell)
+> winget install Gyan.FFmpeg
+> # Android Termux
+> pkg install ffmpeg
+> ```
+>
+> If FFmpeg/FFprobe is missing, the call rejects with a `Boom` error `statusCode: 503` and an install hint — it never silently returns a broken sticker. You can also point to custom binaries with `ffmpegPath` / `ffprobePath`.
+
+#### 1. Photo stickers (JPEG / JPG / PNG / WebP / GIF)
+
+- Input may be a `Buffer`, `Uint8Array`, local file path, `http(s)` URL, `data:` URI, `{ stream }`, `{ url }`, or a WhatsApp media message / quoted message object.
+- Output is always a valid **`512x512` WebP** (`STICKER_DIMENSION`). Aspect ratio is preserved with transparent padding (`fit: contain`), or filled/cropped with `{ crop: true }`.
+- **PNG (and WebP/GIF) alpha transparency is preserved** — padded areas stay fully transparent, never black.
+- Already-valid `512x512` WebP inputs are passed through untouched (no generational re-encoding).
+- Max input size, max source dimension, quality and lossless mode are configurable.
+
+```js
+import makeWASocket, { createImageSticker, prepareImageSticker } from '@bilzxball/bailyes-2k26'
+
+const jid = '6281234567890@s.whatsapp.net'
+
+// A. Create a WebP sticker buffer without sending anything
+const webp = await createImageSticker(imageBuffer, {
+    packName: 'My Pack',
+    packAuthor: 'Me',
+    emojis: ['🔥'],
+    quality: 85
+})
+
+// B. Send an image as a sticker (converted automatically)
+await sock.sendImageAsSticker(jid, './photo.png', { packName: 'My Pack', packAuthor: 'Me' })
+
+// C. Smart sending — any image buffer is normalized into a valid WebP sticker
+await sock.sendMessage(jid, { sticker: pngBuffer })
+await sock.sendMessage(jid, { sticker: 'https://example.com/cat.jpg' })
+
+// D. Inspect without sending (dimensions, size, hashes, metadata)
+const prepared = await sock.sticker.image.prepare(imageBuffer, { packName: 'My Pack' })
+console.log(prepared.width, prepared.height, prepared.isAnimated, prepared.fileLength)
+```
+
+#### 2. Silent video stickers (animated WebP, never any audio)
+
+Video stickers are produced by **FFmpeg** (`libwebp`), validated with **FFprobe**, and always **silent**:
+
+- `-map 0:v:0 -an -sn -dn` → video stream only; audio, subtitles and data streams are discarded. The pipeline never calls the audio encoder and never produces an Audio Sticker.
+- Duration is capped (`maxDurationSeconds`, default **10s**); longer clips reject with `400`, or are trimmed with `{ trim: true }`.
+- Resolution is validated (`maxResolution`, default 4096) and downscaled to `512x512` with transparent padding (`{ crop: true }` = cover-crop).
+- FPS/quality are optimized automatically: quality profiles `12fps/q55 → 10fps/q40 → 8fps/q28 → 6fps/q18` are retried until the output fits `maxOutputBytes` (default **900 KiB**); if nothing fits, the call fails with `413` instead of returning an oversized sticker.
+- The converted buffer must be a **genuine, animated WebP** (`RIFF`/`WEBP` + `VP8X` animation flag + `ANMF` frames). Static or corrupt FFmpeg output is rejected with `422`.
+- All temporary input/output files are removed in a `finally` block — including when FFmpeg fails.
+
+```js
+// A. Convert only
+const animated = await sock.sticker.video(videoBuffer, { packName: 'Anim', packAuthor: 'Me', fps: 12 })
+
+// B. Convert + send
+await sock.sendVideoAsSticker(jid, './clip.mp4', { packName: 'Anim', packAuthor: 'Me' })
+
+// C. Smart sending — an MP4 passed as `sticker` becomes a silent animated sticker
+await sock.sendMessage(jid, { sticker: mp4Buffer })
+
+// D. Long clip? Trim to the limit instead of failing
+await sock.sticker.video.send(jid, longClipBuffer, { trim: true, maxDurationSeconds: 6 })
+```
+
+Error handling:
+
+```js
+import { Boom } from '@hapi/boom'
+
+try {
+    await sock.sendVideoAsSticker(jid, videoBuffer)
+} catch (err) {
+    if (err instanceof Boom && err.output.statusCode === 503) {
+        console.error('FFmpeg is missing:', err.message) // includes per-OS install commands
+    } else if (err instanceof Boom && err.output.statusCode === 413) {
+        console.error('Sticker too large / video too big:', err.message)
+    } else if (err instanceof Boom && err.output.statusCode === 422) {
+        console.error('Video is corrupt or conversion output was invalid:', err.message)
+    } else {
+        throw err
+    }
+}
+```
+
+#### 3. Sticker packs
+
+A `StickerPack` groups photo stickers and silent video stickers, keeps per-sticker metadata, detects duplicates and can be exported/imported losslessly.
+
+```js
+const pack = await sock.createStickerPack({
+    packName: 'Bailyes Pack',
+    packAuthor: '@bilzxdev2k26',
+    description: 'Demo pack',
+    emojis: ['✨'],
+    deduplicate: 'skip' // 'skip' (default) | 'error' | 'replace' | 'allow'
+})
+
+await pack.addSticker(imageBuffer, { emojis: ['🙂'], stickerId: 'smile' })
+await pack.addSticker(videoBuffer, { type: 'video', stickerId: 'loop' }) // same pack, mixed types
+
+const stickers = await pack.getStickers() // StickerPackItem[] (defensive copies)
+const built = await pack.build()         // validated bundle + manifest + 96x96 tray icon PNG
+console.log(built.totalStickers, built.animatedCount, built.staticCount, built.imageDataHash)
+
+// Export / import (JSON object or JSON string, base64 WebP payloads)
+const json = await pack.exportPack({ asJsonString: true })
+const restored = await sock.sticker.pack.import(json, { client: sock })
+console.log(restored.packName, restored.size)
+
+// Send every sticker in the pack as individual sticker messages
+await pack.send(jid) // { mode: 'individual-stickers', sentCount }
+```
+
+Per-sticker metadata (`stickerId`, `emojis`, `categories`, `accessibilityLabel`, `isVideo`, `isAnimated`) is preserved when:
+- the pack is renamed with `pack.updateMetadata({ packName, packAuthor })`,
+- the pack is re-`build()`-ed (pack-level EXIF is re-synchronized on every sticker),
+- the pack is exported and imported again.
+
+#### 4. Sticker metadata (validated, EXIF-safe)
+
+```js
+const meta = createStickerMetadata({
+    packName: 'My Pack',       // max 128 chars
+    packAuthor: 'Me',          // max 128 chars
+    publisher: 'Publisher',    // defaults to packAuthor
+    packId: 'com.example.pack',// auto-generated by packs when omitted
+    stickerId: 'sticker-1',
+    emojis: ['😀', '🔥'],       // max 30 items, 32 chars each
+    categories: ['fun'],
+    isAnimated: false,
+    isVideo: false,
+    isAudio: false,
+    mimeType: 'image/webp',    // only image/webp is accepted
+    fileLength: 12345,
+    width: 512,
+    height: 512
+})
+
+const exif = buildStickerExif(meta)          // Little-endian TIFF header + "AW" + JSON payload
+const tagged = await applyStickerMetadata(webpBuffer, meta) // safe: image bits untouched
+const readBack = readStickerMetadata(tagged) // width/height/size + EXIF fields
+```
+
+- Metadata is validated (types, lengths, control characters, integer ranges, `http(s)` URLs). Invalid input throws `Boom` `400`.
+- `applyStickerMetadata` writes EXIF via `node-webpmux`; if that fails it falls back to safe RIFF chunk injection (`allowRiffFallback`, default `true`), and only throws (`500`) when the fallback is disabled. The WebP image/animation bitstream is never corrupted — `computeStickerHash(buffer).visualHash` stays identical.
+- Invalid buffers are rejected with `400` before any mutation.
+
+**What WhatsApp actually reads from EXIF** (`WHATSAPP_SUPPORTED_EXIF_FIELDS`): `sticker-pack-id`, `sticker-pack-name`, `sticker-pack-publisher`, `emojis`, `android-app-store-link`, `ios-app-store-link`, `is-avatar-sticker`. Extended fields (`sticker-pack-author`, `sticker-id`, `categories`, `is-animated`, `is-video`, `is-audio`) are stored losslessly in the same JSON payload for library round-trips, but official WhatsApp clients ignore them. Storing a field in EXIF never guarantees WhatsApp displays it.
+
+#### 5. Socket-level configuration
+
+`makeWASocket()` installs the defaults below. To override them, call `withSticker(sock, config)` (exported from the package root) on your socket, or pass explicit per-call options:
+
+```js
+import { withSticker } from '@bilzxball/bailyes-2k26'
+
+withSticker(sock, {
+    defaultPackName: 'My Bot',
+    defaultAuthor: '@me',
+    quality: 88,
+    fps: 12,
+    maxDurationSeconds: 8,
+    maxOutputBytes: 700 * 1024,
+    ffmpegPath: '/usr/local/bin/ffmpeg',
+    normalizeSendMessage: true,        // auto-normalize non-WebP `{ sticker }` payloads
+    applyDefaultMetadataToWebp: false  // don't touch pre-built WebP stickers that have no EXIF
+})
+```
+
+`withSticker` is idempotent and never clobbers an existing `sock.sticker.audio` instance — photo, video, pack and metadata features live beside the Audio Sticker Maker.
+
+#### 6. WhatsApp protocol limits (honest notes)
+
+- A single sticker message is limited by WhatsApp to a `512x512` WebP; animated stickers should stay well under **1 MB** (`maxOutputBytes` defaults to 900 KiB) and under ~10 seconds.
+- `StickerPack` is a **local** structure. Building it embeds the same `sticker-pack-id` / `sticker-pack-name` / `sticker-pack-publisher` EXIF into every sticker, so all of them display the same pack attribution — but **creating a local pack does NOT register an installable pack in the official WhatsApp sticker tray/Sticker Store**. `pack.send()` sends the stickers as individual `stickerMessage`s (`mode: 'individual-stickers'`). True third-party pack installation requires WhatsApp's private `sticker-pack` / `StickerPackMessage` flow and an approved app identity, which is not available to normal Baileys accounts.
+- `StickerPackMessage` (`Message` field `86`) exists in this `WAProto`, but delivering an installable pack bundle is not something this library performs automatically — no such claim is made here.
+- Video stickers never carry audio. Whatever audio the source clip has is discarded by FFmpeg.
+- Audio Sticker Maker (`sock.sticker.audio`) keeps its documented `fallback-separate-messages` behavior; native single-bubble audio stickers are not claimed (see the Audio Sticker Maker section and `sock.sticker.audio.inspectProtoSupport()`).
+- A real WhatsApp connection is required to actually deliver messages; the automated test suite uses mocks only (no live numbers).
 
 ### Receive Full History
 
