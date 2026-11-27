@@ -8,6 +8,7 @@ export * from './WABinary/index'
 export * from './WAM/index'
 export * from './WAUSync/index'
 export * from './Socket/costumpairing.js'
+export * from './sticker/audio/index.js'
 
 export type WASocket = ReturnType<typeof makeWASocket>
 export { makeWASocket }

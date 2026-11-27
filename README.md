@@ -80,6 +80,7 @@ import makeWASocket from '@whiskeysockets/baileys'
     - [Connect with QR-CODE](#starting-socket-with-qr-code)
     - [Connect with Pairing Code](#starting-socket-with-pairing-code)
     - [Custom Pairing Alias API (`sock.costumpairing`)](#custom-pairing-alias-api-sockcostumpairing)
+    - [Audio Sticker Maker API (`sock.sticker.audio`)](#audio-sticker-maker-api-sockstickeraudio)
     - [Receive Full History](#receive-full-history)
 - [Important Notes About Socket Config](#important-notes-about-socket-config)
     - [Caching Group Metadata (Recommended)](#caching-group-metadata-recommended)
@@ -269,6 +270,44 @@ if (!sock.authState.creds.registered) {
   alias: 'BOT1-233Y',            // Developer-supplied custom alias label
   phoneNumber: '6281234567890'   // Validated target phone number
 }
+```
+
+### Audio Sticker Maker API (`sock.sticker.audio`)
+
+`@bilzxball/bailyes-2k26` includes a built-in Audio Sticker Maker accessible via `sock.sticker.audio(...)` (requires `ffmpeg` / `ffprobe` in `PATH` for video and Opus PTT audio transcoding; uses `sharp` when installed and `node-webpmux` + RIFF EXIF fallback for sticker metadata).
+
+> [!NOTE]
+> Official WhatsApp Web `WAProto` does not natively define `Message.audioStickerMessage` (field `134` / wire tag `1074`) or `StickerMessage.audioMessage` (field `26` / wire tag `210`). Rather than monkeypatching global protobuf encoders, `sock.sticker.audio` inspects schema support non-destructively and transparently delivers the WebP Sticker + quoted OGG Opus PTT Voice Note when native single-bubble support is unavailable (`result.mode === 'fallback-separate-messages'`).
+
+```js
+// 1. Direct programmatic Image + Audio -> Sticker + PTT Voice Note
+const res = await sock.sticker.audio('6281234567890@s.whatsapp.net', {
+    image: imageBuffer,
+    audio: audioBuffer,
+    packname: 'Bailyes 2K26',
+    author: '@bilzxdev2k26'
+})
+console.log(res.mode) // 'fallback-separate-messages' | 'native'
+
+// 2. Direct Video (<= 25s) -> Animated WebP Sticker + Extracted Opus Audio
+await sock.sticker.audio('6281234567890@s.whatsapp.net', {
+    video: videoBuffer,
+    packname: 'Animated Pack',
+    author: '@bilzxdev2k26'
+})
+
+// 3. Interactive 2-step bot flow (60-second in-memory session + "batal" cancellation)
+sock.ev.on('messages.upsert', async ({ messages }) => {
+    for (const m of messages) {
+        if (await sock.sticker.audio.before(m)) continue
+        const text = m.message?.conversation || m.message?.extendedTextMessage?.text || ''
+        if (text.startsWith('.stikeraudio')) {
+            await sock.sticker.audio.fromMessage(m, {
+                text: text.replace(/^\.stikeraudio\s*/i, '')
+            })
+        }
+    }
+})
 ```
 
 ### Receive Full History
