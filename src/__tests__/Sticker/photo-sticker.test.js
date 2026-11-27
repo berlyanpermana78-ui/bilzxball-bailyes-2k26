@@ -249,6 +249,33 @@ describe('Photo Sticker Maker Suite', () => {
 		})
 	})
 
+	it('12b. accepts a WhatsApp image message payload and downloads it via Baileys helpers', async () => {
+		const waMessage = {
+			key: { remoteJid: '628123@s.whatsapp.net', id: 'WA-1', fromMe: false },
+			message: {
+				imageMessage: {
+					url: 'https://mmg.whatsapp.net/fake',
+					directPath: '/v/t62.7118-24/fake',
+					mediaKey: Buffer.alloc(32, 1),
+					mimetype: 'image/jpeg',
+					fileLength: jpegBuffer.length,
+					width: 900,
+					height: 450
+				}
+			}
+		}
+
+		const downloadContentFromMessage = jest.fn(async () => Readable.from([jpegBuffer]))
+		const prepared = await prepareImageSticker(waMessage, {
+			packName: 'WA Pack',
+			baileys: /** @type {any} */ ({ downloadContentFromMessage })
+		})
+
+		expect(downloadContentFromMessage).toHaveBeenCalledTimes(1)
+		expect(inspectWebpBuffer(prepared.buffer).valid).toBe(true)
+		expect(prepared.metadata.packName).toBe('WA Pack')
+	})
+
 	it('13. crops to fill when crop: true is requested', async () => {
 		const out = await createImageSticker(jpegBuffer, { crop: true })
 		const info = inspectWebpBuffer(out)

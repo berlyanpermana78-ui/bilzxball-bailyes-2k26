@@ -1,5 +1,6 @@
 import { jest } from '@jest/globals'
 import fs from 'node:fs/promises'
+import { Readable } from 'node:stream'
 import sharp from 'sharp'
 import { readStickerMetadata } from '../../sticker/metadata.js'
 import { inspectWebpBuffer, STICKER_DIMENSION } from '../../sticker/utils.js'
@@ -357,6 +358,33 @@ describe('Video Sticker Maker Suite (silent animated WebP)', () => {
 		expect(inspectWebpBuffer(out).isAnimated).toBe(true)
 		expect(readStickerMetadata(out).packName).toBe('Animated Pack')
 		expect(readStickerMetadata(out).isVideo).toBe(true)
+	})
+
+	it('11b. accepts a WhatsApp video message payload and applies the same silent pipeline', async () => {
+		const { mock } = makeExecFileMock()
+		const waMessage = {
+			key: { remoteJid: '628123@s.whatsapp.net', id: 'WA-VID', fromMe: false },
+			message: {
+				videoMessage: {
+					url: 'https://mmg.whatsapp.net/fake-video',
+					directPath: '/v/t62.7118-24/fake-video',
+					mediaKey: Buffer.alloc(32, 2),
+					mimetype: 'video/mp4',
+					fileLength: fakeMp4.length,
+					seconds: 5
+				}
+			}
+		}
+
+		const downloadContentFromMessage = jest.fn(async () => Readable.from([fakeMp4]))
+		const prepared = await prepareVideoSticker(waMessage, {
+			execFileFn: /** @type {any} */ (mock),
+			baileys: /** @type {any} */ ({ downloadContentFromMessage })
+		})
+
+		expect(downloadContentFromMessage).toHaveBeenCalledTimes(1)
+		expect(inspectWebpBuffer(prepared.buffer).isAnimated).toBe(true)
+		expect(prepared.hasAudio).toBe(false)
 	})
 
 	it('12. sendVideoAsSticker sends the animated WebP sticker with isAnimated: true', async () => {
